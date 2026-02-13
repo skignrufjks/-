@@ -1,0 +1,349 @@
+﻿import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:math';
+
+void main() {
+  runApp(const SpaceDodgerApp());
+}
+
+class SpaceDodgerApp extends StatelessWidget {
+  const SpaceDodgerApp({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Space Dodger 2.0',
+      // Исправлено: Базовая тема без конфликтов для онлайн-компилятора
+      theme: ThemeData.dark(),
+      home: const MainEngine(),
+    );
+  }
+}
+
+enum GameState { menu, playing, gameOver, victory } // Добавлено состояние победы
+enum Difficulty { easy, normal, hard }
+
+class MainEngine extends StatefulWidget {
+  const MainEngine({Key? key}) : super(key: key);
+
+  @override
+  _MainEngineState createState() => _MainEngineState();
+}
+
+class _MainEngineState extends State<MainEngine> with TickerProviderStateMixin {
+  GameState gameState = GameState.menu;
+  String selectedShip = '🚀';
+  final List<String> ships = ['🚀', '🛸', '🦅'];
+  Difficulty selectedDifficulty = Difficulty.normal;
+  
+  double playerX = 0;
+  int score = 0;
+  int lives = 3; // Добавлены жизни
+  Timer? gameLoop;
+  final Random random = Random();
+
+  List<Comet> comets = [];
+  List<Star> stars = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _generateStars();
+  }
+
+  void _generateStars() {
+    stars = List.generate(40, (index) {
+      return Star(
+        x: (random.nextDouble() * 2) - 1,
+        y: (random.nextDouble() * 2) - 1,
+        speed: 0.01 + random.nextDouble() * 0.03,
+        size: 1.0 + random.nextDouble() * 3.0,
+      );
+    });
+  }
+
+  void startGame() {
+    setState(() {
+      score = 0;
+      lives = 3; // Сброс жизней
+      playerX = 0;
+      gameState = GameState.playing;
+      
+      int cometsCount = 0;
+      double baseSpeed = 0.0;
+      
+      switch (selectedDifficulty) {
+        case Difficulty.easy: cometsCount = 2; baseSpeed = 0.02; break;
+        case Difficulty.normal: cometsCount = 4; baseSpeed = 0.035; break;
+        case Difficulty.hard: cometsCount = 6; baseSpeed = 0.05; break;
+      }
+
+      comets = List.generate(cometsCount, (index) {
+        return Comet(
+          x: (random.nextDouble() * 2) - 1,
+          y: -1.2 - (random.nextDouble() * 2),
+          speed: baseSpeed + (random.nextDouble() * 0.02),
+          rotationSpeed: (random.nextDouble() - 0.5) * 0.5,
+          sprite: random.nextBool() ? '☄️' : '🪨',
+        );
+      });
+    });
+
+    gameLoop?.cancel();
+    gameLoop = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+      updateGameLogic();
+    });
+  }
+
+  void updateGameLogic() {
+    if (!mounted) return;
+    
+    setState(() {
+      // Анимация звезд
+      for (var star in stars) {
+        // Если победа — звезды летят гиперскоростью
+        double starSpeedMult = (gameState == GameState.victory) ? 15 : 1;
+        star.y += star.speed * starSpeedMult;
+        if (star.y > 1.2) {
+          star.y = -1.2;
+          star.x = (random.nextDouble() * 2) - 1;
+        }
+      }
+
+      if (gameState == GameState.victory) return;
+
+      // Анимация комет
+      for (var comet in comets) {
+        comet.y += comet.speed;
+        comet.rotation += comet.rotationSpeed;
+
+        // Проверка столкновений
+        if (comet.y > 0.7 && comet.y < 0.9 && (playerX - comet.x).abs() < 0.15) {
+          lives--;
+          comet.y = -1.5; // Убираем комету за экран после удара
+          if (lives <= 0) {
+            gameOver();
+            return;
+          }
+        }
+
+        if (comet.y > 1.2) {
+          comet.y = -1.2 - random.nextDouble();
+          comet.x = (random.nextDouble() * 2) - 1;
+          score++;
+          
+          // Проверка условия победы
+          if (score >= 500) {
+            winGame();
+          }
+        }
+      }
+    });
+  }
+
+  void winGame() {
+    gameLoop?.cancel();
+    setState(() {
+      gameState = GameState.victory;
+    });
+    // Через 3 секунды гиперпрыжка возвращаем в меню или показываем экран
+    Timer(const Duration(seconds: 4), () {
+      if(mounted) setState(() => gameState = GameState.menu);
+    });
+  }
+
+  void gameOver() {
+    gameLoop?.cancel();
+    setState(() {
+      gameState = GameState.gameOver;
+    });
+  }
+
+  @override
+  void dispose() {
+    gameLoop?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B0C10),
+      body: GestureDetector(
+        onHorizontalDragUpdate: (details) {
+          if (gameState == GameState.playing) {
+            setState(() {
+              double sensitivity = 0.005;
+              playerX += details.delta.dx * sensitivity;
+              playerX = playerX.clamp(-0.95, 0.95);
+            });
+          }
+        },
+        child: Stack(
+          children: [
+            // 1. Звезды
+            ...stars.map((star) => Container(
+                  alignment: Alignment(star.x, star.y),
+                  child: Container(
+                    width: star.size,
+                    height: (gameState == GameState.victory) ? star.size * 10 : star.size, // Эффект вытягивания при победе
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.7),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                  ),
+                )),
+
+            // 2. Игровой слой
+            if (gameState != GameState.menu) ...[
+              // Кометы (скрываем при победе для чистоты анимации)
+              if (gameState != GameState.victory)
+                ...comets.map((comet) => Container(
+                      alignment: Alignment(comet.x, comet.y),
+                      child: Transform.rotate(
+                        angle: comet.rotation,
+                        child: Text(comet.sprite, style: const TextStyle(fontSize: 45)),
+                      ),
+                    )),
+              
+              // Корабль
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 500),
+                alignment: Alignment(playerX, gameState == GameState.victory ? -1.5 : 0.8), // Улетает вверх при победе
+                child: Text(selectedShip, style: const TextStyle(fontSize: 55)),
+              ),
+              
+              // Жизни и Счет
+              Positioned(
+                top: 50,
+                left: 20,
+                right: 20,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text("❤️" * lives, style: const TextStyle(fontSize: 24)),
+                    Text(
+                      'SCORE: $score',
+                      style: const TextStyle(color: Colors.cyanAccent, fontSize: 24, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            // 3. Экраны
+            if (gameState == GameState.menu) _buildMenuScreen(),
+            if (gameState == GameState.gameOver) _buildGameOverScreen(),
+            if (gameState == GameState.victory) _buildVictoryAnimation(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMenuScreen() {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.all(30),
+        decoration: BoxDecoration(
+          color: Colors.black87,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.cyanAccent, width: 2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text("SPACE DODGER", style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+            const SizedBox(height: 30),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: ships.map((ship) {
+                bool isSelected = ship == selectedShip;
+                return GestureDetector(
+                  onTap: () => setState(() => selectedShip = ship),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isSelected ? Colors.cyan.withOpacity(0.3) : Colors.transparent,
+                      border: Border.all(color: isSelected ? Colors.cyanAccent : Colors.grey),
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Text(ship, style: const TextStyle(fontSize: 40)),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 30),
+            // Исправлено: Явный стиль для текста, чтобы не было ошибки интерполяции
+            const Text("СЛОЖНОСТЬ", style: TextStyle(color: Colors.grey, fontSize: 16)),
+            const SizedBox(height: 10),
+            SegmentedButton<Difficulty>(
+              segments: const [
+                ButtonSegment(value: Difficulty.easy, label: Text("Легко", style: TextStyle(fontSize: 12))),
+                ButtonSegment(value: Difficulty.normal, label: Text("Норма", style: TextStyle(fontSize: 12))),
+                ButtonSegment(value: Difficulty.hard, label: Text("Жесть", style: TextStyle(fontSize: 12))),
+              ],
+              selected: {selectedDifficulty},
+              onSelectionChanged: (set) => setState(() => selectedDifficulty = set.first),
+            ),
+            const SizedBox(height: 40),
+            ElevatedButton(
+              onPressed: startGame,
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent, foregroundColor: Colors.black),
+              child: const Text("ПОЛЕТЕЛИ!", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            )
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGameOverScreen() {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.all(40),
+        color: Colors.black,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text("КОРАБЛЬ УНИЧТОЖЕН", style: TextStyle(color: Colors.redAccent, fontSize: 28, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 20),
+            Text("Счет: $score", style: const TextStyle(fontSize: 36, color: Colors.white)),
+            const SizedBox(height: 30),
+            ElevatedButton(onPressed: () => setState(() => gameState = GameState.menu), child: const Text("В МЕНЮ"))
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVictoryAnimation() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: const [
+          Icon(Icons.bolt, color: Colors.cyanAccent, size: 100),
+          Text(
+            "ГИПЕРПРЫЖОК!",
+            style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Colors.cyanAccent, letterSpacing: 4),
+          ),
+          SizedBox(height: 20),
+          Text("500 КОМЕТ ПОЗАДИ", style: TextStyle(fontSize: 20, color: Colors.white70)),
+        ],
+      ),
+    );
+  }
+}
+
+class Comet {
+  double x, y, speed, rotation, rotationSpeed;
+  String sprite;
+  Comet({required this.x, required this.y, required this.speed, this.rotation = 0.0, required this.rotationSpeed, required this.sprite});
+}
+
+class Star {
+  double x, y, speed, size;
+  Star({required this.x, required this.y, required this.speed, required this.size});
+}
